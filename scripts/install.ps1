@@ -40,7 +40,11 @@ $HermesInstallUrl = "https://hermes-agent.nousresearch.com/install.ps1"
 $DshMinimumVersion = "0.2.0-rc.2"
 $DshPackage = "@deepseek-ai/dsh@latest"
 $GrokInstallUrl = "https://x.ai/cli/install.ps1"
-$MuseInstallUrl = "https://raw.githubusercontent.com/Alishahryar1/free-claude-code/main/scripts/install-muse.ps1"
+$FccRepository = "yigitduman007-dev/free-claude-code"
+$FccRawBaseUrl = "https://raw.githubusercontent.com/yigitduman007-dev/free-claude-code"
+$FccReleaseBaseUrl = "https://github.com/yigitduman007-dev/free-claude-code/releases"
+$FccGitSource = "git+https://github.com/yigitduman007-dev/free-claude-code.git"
+$MuseInstallUrl = "$FccRawBaseUrl/main/scripts/install-muse.ps1"
 $AgyInstallUrl = "https://antigravity.google/cli/install.ps1"
 $AgyMinimumVersion = "1.5.9"
 $RtkVersion = "0.44.2"
@@ -65,6 +69,7 @@ $script:MuseAvailable = $false
 $script:EnableRtkHeadroom = $RtkHeadroom.IsPresent
 $FccInstallVersion = [Environment]::GetEnvironmentVariable("FCC_INSTALL_VERSION")
 $FccReleasePattern = '\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z'
+$script:ReleaseInstallerDelegated = $false
 $script:InstallLog = ""
 $script:InstallLogWarning = $false
 $script:InstallSteps = [ordered] @{}
@@ -189,7 +194,7 @@ function Get-InstallerRetryCommand {
     if ($script:InstallerPath -and (Test-Path -LiteralPath $script:InstallerPath -PathType Leaf)) {
         return $prefix + "& " + (Format-Command $script:InstallerPath $options)
     }
-    return $prefix + "& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/Alishahryar1/free-claude-code/$installerRef/scripts/install.ps1'))) " + (($options | ForEach-Object { Format-Argument $_ }) -join " ")
+    return $prefix + "& ([scriptblock]::Create((irm '$FccRawBaseUrl/$installerRef/scripts/install.ps1'))) " + (($options | ForEach-Object { Format-Argument $_ }) -join " ")
 }
 
 function Show-InstallReport {
@@ -1795,10 +1800,9 @@ function Ensure-Uv {
 }
 
 function Get-PackageSpec {
-    $spec = if ($VoiceLocal) { "free-claude-code[voice_local]" } else { "free-claude-code" }
-    if ($FccInstallVersion) { $spec += "==$FccInstallVersion" }
-    elseif ($DryRun) { $spec += "==<selected-release>" }
-    return $spec
+    $package = if ($VoiceLocal) { "free-claude-code[voice_local]" } else { "free-claude-code" }
+    $ref = if ($FccInstallVersion) { "v$FccInstallVersion" } else { "main" }
+    return "$package @ $FccGitSource@$ref"
 }
 
 function Install-FreeClaudeCode {
@@ -1807,7 +1811,7 @@ function Install-FreeClaudeCode {
     $arguments = @(
         "tool",
         "install",
-        "--refresh-package",
+        "--reinstall-package",
         "free-claude-code",
         "--python",
         $PythonRequest
@@ -2091,8 +2095,8 @@ function Invoke-SelectedReleaseInstaller {
 
     try {
         if (-not $FccInstallVersion) {
-            $releaseBase = "https://github.com/Alishahryar1/free-claude-code/releases"
-            $response = Invoke-WebRequest -Uri "$releaseBase/latest" -UseBasicParsing -TimeoutSec 10 -MaximumRedirection 5
+            $response = Invoke-WebRequest -Uri "$FccReleaseBaseUrl/latest" -UseBasicParsing -TimeoutSec 10 -MaximumRedirection 5
+            $releaseBase = $FccReleaseBaseUrl
             $selectedUrl = if ($response.BaseResponse.PSObject.Properties['ResponseUri']) {
                 $response.BaseResponse.ResponseUri.AbsoluteUri
             } else { $response.BaseResponse.RequestMessage.RequestUri.AbsoluteUri }
@@ -2101,10 +2105,20 @@ function Invoke-SelectedReleaseInstaller {
             $FccInstallVersion = $selectedUrl.Substring($prefix.Length)
             if ($FccInstallVersion -cnotmatch $FccReleasePattern) { throw "GitHub did not return a canonical FCC release version." }
         }
-        $text = Invoke-RestMethod -Uri "https://raw.githubusercontent.com/Alishahryar1/free-claude-code/v$FccInstallVersion/scripts/install.ps1" -TimeoutSec 10 -MaximumRedirection 5
+        $text = Invoke-RestMethod -Uri "$FccRawBaseUrl/v$FccInstallVersion/scripts/install.ps1" -TimeoutSec 10 -MaximumRedirection 5
         if ($text -isnot [string] -or [string]::IsNullOrWhiteSpace($text)) { throw "The installer for FCC $FccInstallVersion was empty or invalid." }
         $installer = [scriptblock]::Create($text)
     } catch {
+        $statusCode = 0
+        $responseProperty = $_.Exception.PSObject.Properties["Response"]
+        if ($null -ne $responseProperty -and $null -ne $responseProperty.Value) {
+            $statusProperty = $responseProperty.Value.PSObject.Properties["StatusCode"]
+            if ($null -ne $statusProperty) { $statusCode = [int]$statusProperty.Value }
+        }
+        if (-not $FccInstallVersion -and $statusCode -eq 404) {
+            Write-Host "No published FCC release was found; installing the latest source from $FccRepository/main."
+            return
+        }
         Write-Host "Retry: $(Get-InstallerRetryCommand)"
         throw
     }
@@ -2114,8 +2128,9 @@ function Invoke-SelectedReleaseInstaller {
     }
     try {
         $env:FCC_INSTALL_VERSION = $FccInstallVersion
-        $env:_FCC_INSTALLER_RELEASE = $FccInstallVersion
+        if ($FccInstallVersion) { $env:_FCC_INSTALLER_RELEASE = $FccInstallVersion }
         & $installer @InstallerArguments
+        $script:ReleaseInstallerDelegated = $true
     } finally {
         foreach ($name in $previousContext.Keys) {
             if ($null -ne $previousContext[$name]) { Set-Item -LiteralPath "Env:$name" -Value $previousContext[$name].Value }
@@ -2162,7 +2177,8 @@ function Read-ToolchainRequirements {
 }
 
 function Get-ReleaseToolchain {
-    $metadataUrl = "https://raw.githubusercontent.com/Alishahryar1/free-claude-code/v$FccInstallVersion/pyproject.toml"
+    $ref = if ($FccInstallVersion) { "v$FccInstallVersion" } else { "main" }
+    $metadataUrl = "$FccRawBaseUrl/$ref/pyproject.toml"
     $text = Invoke-RestMethod -Uri $metadataUrl -TimeoutSec 10 -MaximumRedirection 5 -ErrorAction Stop
     if ($text -isnot [string]) { throw "Invalid pyproject.toml response for FCC $FccInstallVersion." }
     return Read-ToolchainRequirements -Text $text
@@ -2194,9 +2210,9 @@ if (-not $DryRun) {
     if (-not $installerRelease) {
         $installerParameters = @{} + $PSBoundParameters
         Invoke-SelectedReleaseInstaller -InstallerArguments $installerParameters
-        return
+        if ($script:ReleaseInstallerDelegated) { return }
     }
-    if ($Update -and -not (Test-FccUpdateNeeded)) {
+    if ($Update -and $FccInstallVersion -and -not (Test-FccUpdateNeeded)) {
         return
     }
     try {

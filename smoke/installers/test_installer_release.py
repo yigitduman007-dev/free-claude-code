@@ -12,13 +12,13 @@ from typing import Protocol, override
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-REPOSITORY = "https://github.com/Alishahryar1/free-claude-code"
-RAW = "https://raw.githubusercontent.com/Alishahryar1/free-claude-code"
+REPOSITORY = "https://github.com/yigitduman007-dev/free-claude-code"
+RAW = "https://raw.githubusercontent.com/yigitduman007-dev/free-claude-code"
 
 
 @contextlib.contextmanager
 def release_server(
-    body: str, target: str = "v2.0.0", status: int = 200, metadata: str = ""
+    body: str, target: str | None = "v2.0.0", status: int = 200, metadata: str = ""
 ):
     requests = []
 
@@ -26,6 +26,11 @@ def release_server(
         def do_GET(self):
             requests.append(self.path)
             if self.path == "/repo/releases/latest":
+                if target is None:
+                    self.send_response(404)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 self.send_response(302)
                 # If incorrectly resolved again, the new latest release wins.
                 selected = target if requests.count(self.path) == 1 else "v3.0.0"
@@ -267,6 +272,35 @@ def test_installer_entry_and_tagged_installer_share_release_metadata(
     if entry_state == "fresh":
         expected_requests[:0] = ["/repo/releases/latest", "/repo/releases/tag/v2.0.0"]
     assert requests == expected_requests
+
+
+def test_installer_without_release_falls_back_to_main_source(
+    installer_entry: InstallerEntry,
+):
+    windows, suffix, run = installer_entry
+    source = (ROOT / f"scripts/install.{suffix}").read_text(encoding="utf-8")
+    if windows:
+        source = source.replace(
+            "\nInitialize-InstallLog\n",
+            '\nWrite-Output "source:$FccInstallVersion|$PythonRequest|$MinUvVersion"\nreturn\nInitialize-InstallLog\n',
+        )
+        expected = "source:|cpython-3.15.2-windows-x86_64-none|0.14.2\n"
+    else:
+        source = source.replace(
+            "\ninitialize_install_log\n",
+            '\nprintf "source:%s|%s|%s\\n" "$fcc_install_version" "$PYTHON_VERSION" "$MIN_UV_VERSION"\nexit 0\ninitialize_install_log\n',
+        )
+        expected = "source:|3.15.2|0.14.2\n"
+    metadata = '[project]\nrequires-python = "==3.15.2"\n[tool.uv]\nrequired-version = ">=0.14.2"\n'
+    with release_server(source, target=None, metadata=metadata) as (url, requests):
+        result = run(url, body=source)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert expected in result.stdout
+    assert (
+        "installing the latest source from yigitduman007-dev/free-claude-code/main"
+        in result.stdout
+    )
+    assert requests == ["/repo/releases/latest", "/raw/main/pyproject.toml"]
 
 
 @pytest.mark.parametrize("failure", [False, True])
