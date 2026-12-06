@@ -359,22 +359,34 @@ def test_create_message_pre_start_provider_error_returns_terminal_json(
 
 
 @pytest.mark.parametrize(
-    "system_turn",
+    ("system_turn", "expected_system_text"),
     [
-        {"role": "system", "content": "system prompt"},
-        {
-            "role": "system",
-            "content": [{"type": "text", "text": "reminder"}],
-            "clear_at": "next_user_message",
-        },
+        ({"role": "system", "content": "system prompt"}, "system prompt"),
+        (
+            {
+                "role": "system",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "reminder",
+                        "cache_control": {"type": "ephemeral"},
+                    }
+                ],
+                "clear_at": "next_user_message",
+            },
+            "reminder",
+        ),
     ],
     ids=["text", "clear-at"],
 )
 @pytest.mark.parametrize("leading", [True, False], ids=["leading", "mid"])
-def test_system_role_messages_are_rejected(
-    client: TestClient, system_turn: JsonObject, leading: bool
+def test_system_role_messages_are_normalized(
+    client: TestClient,
+    system_turn: JsonObject,
+    expected_system_text: str,
+    leading: bool,
 ) -> None:
-    """System prompts belong in ``system``; Claude Code retries without the turn."""
+    """Inline system turns become the top-level prompt without losing content."""
     _stream_messages_calls.clear()
     messages: list[JsonObject] = [{"role": "user", "content": "Hi"}]
     messages.insert(0 if leading else 1, system_turn)
@@ -383,46 +395,28 @@ def test_system_role_messages_are_rejected(
 
     response = client.post(
         "/v1/messages",
+        headers={"User-Agent": "claude-cli/2.1.310 (external, cli)"},
         json={
             "model": "claude-3-sonnet",
+            "system": "base instructions",
             "messages": messages,
             "max_tokens": 100,
             "stream": True,
         },
     )
 
-    error = _invalid_request_error(response)
-    assert "top-level `system` field" in error["message"]
-    assert "run `claude update`" in error["message"]
-    assert error["details"] == {"error_code": "mid_conversation_system_not_supported"}
-    assert _stream_messages_calls == []
-
-
-def test_system_role_rejection_names_the_claude_code_version(
-    client: TestClient,
-) -> None:
-    _stream_messages_calls.clear()
-    response = client.post(
-        "/v1/messages",
-        headers={"User-Agent": "claude-cli/2.1.288 (external, cli)"},
-        json={
-            "model": "claude-3-sonnet",
-            "messages": [
-                {"role": "user", "content": "Hi"},
-                {"role": "system", "content": "reminder"},
-            ],
-            "max_tokens": 100,
-        },
-    )
-
-    error = _invalid_request_error(response)
-    assert error["message"] == (
-        "Claude Code 2.1.288 sent a system message inside `messages`, which "
-        "Free Claude Code can't accept. Run `claude update`, then restart "
-        "Claude Code."
-    )
-    assert error["details"] == {"error_code": "mid_conversation_system_not_supported"}
-    assert _stream_messages_calls == []
+    assert response.status_code == 200
+    assert len(_stream_messages_calls) == 1
+    request = _stream_messages_calls[0][0]
+    system = request.system
+    assert isinstance(system, list)
+    assert [block.text for block in system] == [
+        "base instructions",
+        expected_system_text,
+    ]
+    if expected_system_text == "reminder":
+        assert system[-1].model_dump()["cache_control"] == {"type": "ephemeral"}
+    assert all(message.role in {"user", "assistant"} for message in request.messages)
 
 
 @pytest.mark.parametrize(
@@ -453,12 +447,11 @@ def test_empty_model_is_rejected(
     assert _stream_messages_calls == []
 
 
-def test_count_tokens_rejects_system_role_messages_with_update_hint(
-    client: TestClient,
-) -> None:
-    response = client.post(
+def test_count_tokens_normalizes_claude_code_system_turns(client: TestClient) -> None:
+    headers = {"User-Agent": "claude-cli/2.1.310 (external, cli)"}
+    inline = client.post(
         "/v1/messages/count_tokens",
-        headers={"User-Agent": "claude-cli/2.1.288 (external, cli)"},
+        headers=headers,
         json={
             "model": "test",
             "messages": [
@@ -467,11 +460,17 @@ def test_count_tokens_rejects_system_role_messages_with_update_hint(
             ],
         },
     )
+    canonical = client.post(
+        "/v1/messages/count_tokens",
+        json={
+            "model": "test",
+            "system": "reminder",
+            "messages": [{"role": "user", "content": "Hello"}],
+        },
+    )
 
-    error = _invalid_request_error(response)
-    assert "Claude Code 2.1.288" in error["message"]
-    assert "Run `claude update`" in error["message"]
-    assert error["details"] == {"error_code": "mid_conversation_system_not_supported"}
+    assert inline.status_code == canonical.status_code == 200
+    assert inline.json()["input_tokens"] == canonical.json()["input_tokens"]
 
 
 def test_model_mapping(client: TestClient) -> None:

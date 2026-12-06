@@ -1,41 +1,51 @@
-"""Explain system turns inside Messages ``messages`` to the people who send them."""
+"""Normalize Claude Code system turns into the Messages system prompt."""
 
-import re
 from collections.abc import Mapping
 
-from free_claude_code.application.errors import InvalidRequestError
-
-_CLAUDE_CODE_VERSION = re.compile(r"\bclaude-cli/(\d+(?:\.\d+)+)")
-# Claude Code retries without system turns only when the refusal carries this code.
-MID_CONVERSATION_SYSTEM_NOT_SUPPORTED = "mid_conversation_system_not_supported"
+from free_claude_code.core.json_types import JsonObject, JsonValue
 
 
-def reject_inline_system_turns(
-    body: Mapping[str, object], headers: Mapping[str, str] | None
-) -> None:
-    """Raise an actionable error when ``messages`` holds a ``system`` turn.
-
-    Current Claude Code recognizes the error code and resends without these
-    turns. Older builds cannot recover, so the message says how to fix it.
-    """
-
+def normalize_inline_system_turns(body: JsonObject) -> JsonObject:
+    """Move system-role turns into the top-level system prompt without losing text."""
     messages = body.get("messages")
-    if not isinstance(messages, list) or not any(
-        isinstance(message, Mapping) and message.get("role") == "system"
+    if not isinstance(messages, list):
+        return body
+
+    inline = [
+        message
         for message in messages
-    ):
-        return
-    user_agent = headers.get("user-agent", "") if headers is not None else ""
-    if match := _CLAUDE_CODE_VERSION.search(user_agent):
-        raise InvalidRequestError(
-            f"Claude Code {match.group(1)} sent a system message inside `messages`, "
-            "which Free Claude Code can't accept. Run `claude update`, then "
-            "restart Claude Code.",
-            error_code=MID_CONVERSATION_SYSTEM_NOT_SUPPORTED,
-        )
-    raise InvalidRequestError(
-        "System messages belong in the top-level `system` field, not in "
-        "`messages`. If you're using Claude Code, run `claude update`, then "
-        "restart it.",
-        error_code=MID_CONVERSATION_SYSTEM_NOT_SUPPORTED,
-    )
+        if isinstance(message, Mapping) and message.get("role") == "system"
+    ]
+    if not inline:
+        return body
+
+    existing_system = body.get("system")
+    if existing_system is not None and not isinstance(existing_system, (str, list)):
+        return body
+
+    system: list[JsonValue] = []
+    if isinstance(existing_system, str):
+        system.append({"type": "text", "text": existing_system})
+    elif isinstance(existing_system, list):
+        system.extend(existing_system)
+
+    remaining: list[JsonValue] = []
+    for message in messages:
+        if isinstance(message, Mapping) and message.get("role") == "system":
+            content = message.get("content")
+            if isinstance(content, str):
+                system.append({"type": "text", "text": content})
+            elif isinstance(content, list):
+                system.extend(content)
+            else:
+                # Leave malformed turns for the normal request validator to reject.
+                return body
+            # Message-level metadata such as clear_at manages client history, not
+            # provider content; the system text remains active for this request.
+            continue
+        remaining.append(message)
+
+    normalized = dict(body)
+    normalized["messages"] = remaining
+    normalized["system"] = system
+    return normalized

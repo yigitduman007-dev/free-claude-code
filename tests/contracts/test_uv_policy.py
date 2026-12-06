@@ -112,6 +112,20 @@ def test_python_lock_matches_package_requirement() -> None:
     assert lock["requires-python"] == requirement
 
 
+def test_fastapi_stays_before_native_telemetry_regression() -> None:
+    project: dict[str, object] = tomllib.loads(
+        Path("pyproject.toml").read_text(encoding="utf-8")
+    )
+    dependencies = project["project"]["dependencies"]
+    assert isinstance(dependencies, list)
+    fastapi_requirement = next(
+        dependency
+        for dependency in dependencies
+        if isinstance(dependency, str) and dependency.startswith("fastapi[standard]")
+    )
+    assert fastapi_requirement == "fastapi[standard]>=0.141.1,<0.142.0"
+
+
 def _shard_counts(workflow: Workflow, suite: str) -> dict[str, int]:
     return {
         os_name: int(workflow["env"][f"CI_{suite.upper()}_{os_name.upper()}_SHARDS"])
