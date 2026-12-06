@@ -14,8 +14,8 @@ from typing import override
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-RAW_URL = "https://raw.githubusercontent.com/Alishahryar1/free-claude-code"
-RELEASES_URL = "https://github.com/Alishahryar1/free-claude-code/releases"
+RAW_URL = "https://raw.githubusercontent.com/yigitduman007-dev/free-claude-code"
+RELEASES_URL = "https://github.com/yigitduman007-dev/free-claude-code/releases"
 SCRIPTS = ("fcc-update", "fcc-update.cmd")
 INSTALLED = "1.0.0"
 LATEST = {"current": INSTALLED, "newer-installed": "0.9.0"}

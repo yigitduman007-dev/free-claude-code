@@ -14,6 +14,10 @@ DSH_PACKAGE="@deepseek-ai/dsh@latest"
 GROK_INSTALL_URL="https://x.ai/cli/install.sh"
 MUSE_INSTALL_URL="https://dev.meta.ai/install.sh"
 AGY_INSTALL_URL="https://antigravity.google/cli/install.sh"
+FCC_REPOSITORY="yigitduman007-dev/free-claude-code"
+FCC_RAW_BASE_URL="https://raw.githubusercontent.com/yigitduman007-dev/free-claude-code"
+FCC_RELEASE_BASE_URL="https://github.com/yigitduman007-dev/free-claude-code/releases"
+FCC_GIT_SOURCE="git+https://github.com/yigitduman007-dev/free-claude-code.git"
 MIN_AGY_VERSION="1.5.9"
 RTK_VERSION="0.44.2"
 HEADROOM_PACKAGE="headroom-ai[mcp]==0.40.0"
@@ -152,7 +156,7 @@ print_installer_retry() {
     else
         installer_ref=main
         [ -z "$fcc_install_version" ] || installer_ref="v$fcc_install_version"
-        printf "curl -fsSL 'https://raw.githubusercontent.com/Alishahryar1/free-claude-code/%s/scripts/install.sh' | " "$installer_ref"
+        printf "curl -fsSL '%s/%s/scripts/install.sh' | " "$FCC_RAW_BASE_URL" "$installer_ref"
         if [ -n "$fcc_install_version" ]; then
             printf 'FCC_INSTALL_VERSION='
             shell_quote "$fcc_install_version"
@@ -1634,23 +1638,18 @@ validate_args() {
 }
 
 package_spec() {
-    if [ "$voice_local" -eq 1 ]; then
-        printf '%s' 'free-claude-code[voice_local]'
-    else
-        printf '%s' 'free-claude-code'
-    fi
-    if [ -n "$fcc_install_version" ]; then
-        printf '==%s' "$fcc_install_version"
-    elif [ "$dry_run" -eq 1 ]; then
-        printf '%s' '==<selected-release>'
-    fi
+    package=free-claude-code
+    [ "$voice_local" -eq 0 ] || package='free-claude-code[voice_local]'
+    ref=main
+    [ -z "$fcc_install_version" ] || ref="v$fcc_install_version"
+    printf '%s @ %s@%s' "$package" "$FCC_GIT_SOURCE" "$ref"
 }
 
 install_free_claude_code() {
     assert_no_fcc_processes_running
     spec=$(package_spec)
 
-    set -- uv tool install --refresh-package free-claude-code
+    set -- uv tool install --reinstall-package free-claude-code
     if [ "$(uname -s)" = "Darwin" ]; then
         # Keep interpreter discovery outside the caller's project. uv can select
         # an installed +gil build but needs the plain version to download it.
@@ -1798,17 +1797,24 @@ fcc_update_is_needed() {
 }
 
 dispatch_release() {
-    release_base="https://github.com/Alishahryar1/free-claude-code/releases"
     if [ -z "$fcc_install_version" ]; then
-        selected_url=$(curl -fsSL --max-time 10 --max-redirs 5 -o /dev/null -w '%{url_effective}' "$release_base/latest") ||
+        latest_response=$(curl -sS -L --max-time 10 --max-redirs 5 -o /dev/null -w '%{http_code} %{url_effective}' "$FCC_RELEASE_BASE_URL/latest") ||
             fail "Could not resolve the latest completed FCC release."
+        latest_status=${latest_response%% *}
+        selected_url=${latest_response#* }
+        if [ "$latest_status" = 404 ]; then
+            printf 'No published FCC release was found; installing the latest source from %s/main.\n' "$FCC_REPOSITORY"
+            return 1
+        fi
+        [ "$latest_status" = 200 ] || fail "GitHub returned HTTP $latest_status while resolving the latest FCC release."
+        release_base=$FCC_RELEASE_BASE_URL
         case "$selected_url" in
             "$release_base/tag/v"[0-9]*) fcc_install_version=${selected_url#"$release_base/tag/v"} ;;
             *) fail "GitHub returned an unexpected FCC release URL." ;;
         esac
         validate_args
     fi
-    if ! selected_installer=$(curl -fsSL --max-time 10 --max-redirs 5 "https://raw.githubusercontent.com/Alishahryar1/free-claude-code/v$fcc_install_version/scripts/install.sh") ||
+    if ! selected_installer=$(curl -fsSL --max-time 10 --max-redirs 5 "$FCC_RAW_BASE_URL/v$fcc_install_version/scripts/install.sh") ||
         [ -z "$selected_installer" ] || ! sh -n -c "$selected_installer"; then
         print_installer_retry >&2
         fail "Could not load the installer for FCC $fcc_install_version."
@@ -1855,7 +1861,9 @@ parse_toolchain_requirements() {
 }
 
 load_toolchain() {
-    metadata_url="https://raw.githubusercontent.com/Alishahryar1/free-claude-code/v$fcc_install_version/pyproject.toml"
+    ref=main
+    [ -z "$fcc_install_version" ] || ref="v$fcc_install_version"
+    metadata_url="$FCC_RAW_BASE_URL/$ref/pyproject.toml"
     if ! toolchain_text=$(curl -fsSL --max-time 10 --max-redirs 5 "$metadata_url"); then
         print_installer_retry >&2
         fail "Could not fetch toolchain requirements for FCC $fcc_install_version."
@@ -1875,8 +1883,8 @@ if [ "$dry_run" -eq 0 ]; then
     installer_release=${_FCC_INSTALLER_RELEASE:-}
     [ -z "$installer_release" ] || [ "$installer_release" = "$fcc_install_version" ] || fail "Invalid FCC release handoff."
     unset _FCC_INSTALLER_RELEASE
-    [ -n "$installer_release" ] || dispatch_release "$@"
-    if [ "$update_only" -eq 1 ] && ! fcc_update_is_needed; then
+    if [ -z "$installer_release" ]; then dispatch_release "$@" || :; fi
+    if [ "$update_only" -eq 1 ] && [ -n "$fcc_install_version" ] && ! fcc_update_is_needed; then
         exit 0
     fi
     load_toolchain
