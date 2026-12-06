@@ -42,7 +42,7 @@ from .dependencies import (
 from .handlers import MessagesHandler, ResponsesHandler, TokenCountHandler
 from .handlers.chat import ChatHandler
 from .handlers.gemini import GeminiHandler
-from .inline_system_turns import reject_inline_system_turns
+from .inline_system_turns import normalize_inline_system_turns
 from .model_catalog import (
     ModelCatalogView,
     ModelsListResponse,
@@ -183,6 +183,7 @@ async def _create_messages_response(
             if isinstance(request_data, MessagesRequest)
             else request_data
         )
+        raw = normalize_inline_system_turns(cast(JsonObject, raw))
         model = raw.get("model")
         resolved = (
             router.resolve(model) if isinstance(model, str) and model.strip() else None
@@ -198,7 +199,6 @@ async def _create_messages_response(
                 raise InvalidRequestError(str(error)) from error
         else:
             if not isinstance(request_data, MessagesRequest):
-                reject_inline_system_turns(raw, request_headers)
                 try:
                     request_data = MessagesRequest.model_validate(raw)
                 except ValidationError as error:
@@ -335,8 +335,11 @@ async def count_tokens(
     """Count tokens for a request."""
     lease = await services.requests.acquire()
     try:
+        normalized_request = normalize_inline_system_turns(
+            cast(JsonObject, request_data)
+        )
         model_router = ModelRouter(lease.settings)
-        model = request_data.get("model")
+        model = normalized_request.get("model")
         if isinstance(model, str) and not model.strip():
             raise InvalidRequestError("Messages model must not be empty.")
         resolved = (
@@ -348,11 +351,10 @@ async def count_tokens(
             if resolved is not None and supports_native_messages(
                 resolved.primary.provider_id
             ):
-                validate_messages_json(request_data)
-                counted = NativeTokenCountRequest.model_validate(request_data)
+                validate_messages_json(normalized_request)
+                counted = NativeTokenCountRequest.model_validate(normalized_request)
             else:
-                reject_inline_system_turns(request_data, request.headers)
-                counted = TokenCountRequest.model_validate(request_data)
+                counted = TokenCountRequest.model_validate(normalized_request)
         except NativeMessagesError as error:
             raise InvalidRequestError(str(error)) from error
         except ValidationError as error:
