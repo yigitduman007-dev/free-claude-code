@@ -2529,7 +2529,8 @@ def _windows_shortcut_icon(
             "-NoProfile",
             "-Command",
             (
-                "$shell = New-Object -ComObject WScript.Shell; "
+                "$shell = [Activator]::CreateInstance("
+                "[Type]::GetTypeFromProgID('WScript.Shell')); "
                 "$shortcut = $shell.CreateShortcut($env:FCC_TEST_SHORTCUT); "
                 "[Console]::Out.Write($shortcut.IconLocation)"
             ),
@@ -4430,8 +4431,7 @@ def test_install_ps1_preserves_valid_existing_tools(
     ]
     assert download_calls == [
         f"download:{METADATA_URL}",
-        "download:https://raw.githubusercontent.com/Alishahryar1/"
-        "free-claude-code/main/scripts/install-muse.ps1",
+        f"download:{FCC_RAW_BASE_URL}/main/scripts/install-muse.ps1",
     ]
     assert "muse-install:external" in powershell_harness.calls()
     assert "leaving it unchanged" in result.stdout
@@ -6123,7 +6123,7 @@ if ($resolved -ne {str(fallback)!r}) {{
     )
 
     result = subprocess.run(
-        [powershell, "-NoProfile", "-File", str(script)],
+        [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
         check=False,
         capture_output=True,
         text=True,

@@ -56,7 +56,7 @@ def _run_installer_functions(
 {body}
 """
     return subprocess.run(
-        [powershell, "-NoProfile", "-Command", script],
+        [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
         check=False,
         capture_output=True,
         text=True,
@@ -443,7 +443,7 @@ function Set-MuseUserPathValue {{
     ConvertTo-Json -Compress
 """
     result = subprocess.run(
-        [powershell, "-NoProfile", "-Command", script],
+        [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
         check=False,
         capture_output=True,
         text=True,
@@ -790,7 +790,7 @@ Invoke-MuseUninstaller
     ConvertTo-Json -Compress
 """
     result = subprocess.run(
-        [powershell, "-NoProfile", "-Command", script],
+        [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
         check=False,
         capture_output=True,
         text=True,

@@ -60,7 +60,8 @@ def _create_windows_shortcut(
             "-NoProfile",
             "-Command",
             (
-                "$shell = New-Object -ComObject WScript.Shell; "
+                "$shell = [Activator]::CreateInstance("
+                "[Type]::GetTypeFromProgID('WScript.Shell')); "
                 "$shortcut = $shell.CreateShortcut($env:FCC_TEST_SHORTCUT); "
                 "$shortcut.TargetPath = $env:FCC_TEST_TARGET; "
                 "$shortcut.Save()"

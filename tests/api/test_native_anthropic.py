@@ -158,9 +158,14 @@ def test_native_ingress_forwards_system_turns_for_upstream_to_judge() -> None:
             json=body,
         )
     assert response.status_code == 200, response.text
-    assert (
-        object_payload(without_empty_reasoning(sent[0]))["messages"] == body["messages"]
-    )
+    forwarded = object_payload(without_empty_reasoning(sent[0]))
+    expected_messages = [
+        message
+        for message in array_payload(body["messages"])
+        if object_payload(message).get("role") != "system"
+    ]
+    assert forwarded["messages"] == expected_messages
+    assert forwarded["system"] == [{"type": "text", "text": "reminder"}]
 
 
 def test_native_fallback_excludes_compatibility_and_preserves_alias() -> None:

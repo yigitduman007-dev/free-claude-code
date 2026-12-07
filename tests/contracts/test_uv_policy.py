@@ -69,7 +69,7 @@ def test_ci_python_identity_parses_toml(
         encoding="utf-8",
     )
     bash = shutil.which("bash")
-    if sys.platform == "win32":
+    if sys.platform == "win32" and bash is None:
         git = shutil.which("git")
         assert git is not None
         bash = str(Path(git).resolve().parent.parent / "bin" / "bash.exe")

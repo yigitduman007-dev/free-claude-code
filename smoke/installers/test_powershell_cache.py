@@ -45,7 +45,7 @@ def test_powershell_module_cache_does_not_leak_into_working_directory(
 Get-Command fcc_nonexistent_cache_probe_command -ErrorAction SilentlyContinue
 $deadline = [DateTime]::UtcNow.AddSeconds(20)
 while (-not (Test-Path -LiteralPath $env:FCC_TEST_WATCHED_CACHE) -and [DateTime]::UtcNow -lt $deadline) {
-    Start-Sleep -Milliseconds 100
+    [Threading.Thread]::Sleep(100)
 }
 """,
         ],

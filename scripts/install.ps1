@@ -592,7 +592,16 @@ function Invoke-DownloadedPowerShellInstaller {
         "`$fccInstaller = [scriptblock]::Create(`$fccInstallerText) } " +
         "catch { [Console]::Error.WriteLine(`$_); exit 1 }; & `$fccInstaller"
     if ($ScriptArguments.Count -gt 0) {
-        $command += " " + (($ScriptArguments | ForEach-Object { Format-Argument $_ }) -join " ")
+        $formattedArguments = $ScriptArguments | ForEach-Object {
+            if ($_ -ceq "-NonInteractive") {
+                # Keep the PowerShell switch unquoted so it binds by name.
+                $_
+            }
+            else {
+                Format-Argument $_
+            }
+        }
+        $command += " " + ($formattedArguments -join " ")
     }
     if ($ReportsFailureInLastExitCode) {
         # Run as text, the script sets $LASTEXITCODE on failure instead of exiting.
