@@ -43,6 +43,7 @@ $GrokInstallUrl = "https://x.ai/cli/install.ps1"
 $FccRepository = "yigitduman007-dev/free-claude-code"
 $FccRawBaseUrl = "https://raw.githubusercontent.com/yigitduman007-dev/free-claude-code"
 $FccReleaseBaseUrl = "https://github.com/yigitduman007-dev/free-claude-code/releases"
+$FccUpstreamReleaseBaseUrl = "https://github.com/Alishahryar1/free-claude-code/releases"
 $FccGitSource = "git+https://github.com/yigitduman007-dev/free-claude-code.git"
 $MuseInstallUrl = "$FccRawBaseUrl/main/scripts/install-muse.ps1"
 $AgyInstallUrl = "https://antigravity.google/cli/install.ps1"
@@ -2101,7 +2102,14 @@ function Invoke-SelectedReleaseInstaller {
                 $response.BaseResponse.ResponseUri.AbsoluteUri
             } else { $response.BaseResponse.RequestMessage.RequestUri.AbsoluteUri }
             $prefix = "$releaseBase/tag/v"
-            if (-not $selectedUrl.StartsWith($prefix, [StringComparison]::Ordinal)) { throw "GitHub returned an unexpected FCC release URL." }
+            if (-not $selectedUrl.StartsWith($prefix, [StringComparison]::Ordinal)) {
+                $upstreamPrefix = "$FccUpstreamReleaseBaseUrl/tag/v"
+                if ($selectedUrl.StartsWith($upstreamPrefix, [StringComparison]::Ordinal)) {
+                    Write-Host "The fork has no published FCC release; installing the latest source from $FccRepository/main."
+                    return
+                }
+                throw "GitHub returned an unexpected FCC release URL."
+            }
             $FccInstallVersion = $selectedUrl.Substring($prefix.Length)
             if ($FccInstallVersion -cnotmatch $FccReleasePattern) { throw "GitHub did not return a canonical FCC release version." }
         }

@@ -17,6 +17,7 @@ AGY_INSTALL_URL="https://antigravity.google/cli/install.sh"
 FCC_REPOSITORY="yigitduman007-dev/free-claude-code"
 FCC_RAW_BASE_URL="https://raw.githubusercontent.com/yigitduman007-dev/free-claude-code"
 FCC_RELEASE_BASE_URL="https://github.com/yigitduman007-dev/free-claude-code/releases"
+FCC_UPSTREAM_RELEASE_BASE_URL="https://github.com/Alishahryar1/free-claude-code/releases"
 FCC_GIT_SOURCE="git+https://github.com/yigitduman007-dev/free-claude-code.git"
 MIN_AGY_VERSION="1.5.9"
 RTK_VERSION="0.44.2"
@@ -1810,6 +1811,10 @@ dispatch_release() {
         release_base=$FCC_RELEASE_BASE_URL
         case "$selected_url" in
             "$release_base/tag/v"[0-9]*) fcc_install_version=${selected_url#"$release_base/tag/v"} ;;
+            "$FCC_UPSTREAM_RELEASE_BASE_URL/tag/v"[0-9]*)
+                printf 'The fork has no published FCC release; installing the latest source from %s/main.\n' "$FCC_REPOSITORY"
+                return 1
+                ;;
             *) fail "GitHub returned an unexpected FCC release URL." ;;
         esac
         validate_args

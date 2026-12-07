@@ -14,11 +14,16 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 REPOSITORY = "https://github.com/yigitduman007-dev/free-claude-code"
 RAW = "https://raw.githubusercontent.com/yigitduman007-dev/free-claude-code"
+UPSTREAM_RELEASES = "https://github.com/Alishahryar1/free-claude-code/releases"
 
 
 @contextlib.contextmanager
 def release_server(
-    body: str, target: str | None = "v2.0.0", status: int = 200, metadata: str = ""
+    body: str,
+    target: str | None = "v2.0.0",
+    status: int = 200,
+    latest_status: int = 200,
+    metadata: str = "",
 ):
     requests = []
 
@@ -26,6 +31,11 @@ def release_server(
         def do_GET(self):
             requests.append(self.path)
             if self.path == "/repo/releases/latest":
+                if latest_status != 200:
+                    self.send_response(latest_status)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 if target is None:
                     self.send_response(404)
                     self.send_header("Content-Length", "0")
@@ -34,8 +44,26 @@ def release_server(
                 self.send_response(302)
                 # If incorrectly resolved again, the new latest release wins.
                 selected = target if requests.count(self.path) == 1 else "v3.0.0"
-                self.send_header("Location", f"/repo/releases/tag/{selected}")
+                if selected.startswith("upstream/"):
+                    location = (
+                        f"/upstream/releases/tag/{selected.removeprefix('upstream/')}"
+                    )
+                elif selected.startswith("external/"):
+                    location = (
+                        f"/external/releases/tag/{selected.removeprefix('external/')}"
+                    )
+                else:
+                    location = f"/repo/releases/tag/{selected}"
+                self.send_header(
+                    "Location", f"http://127.0.0.1:{server.server_port}{location}"
+                )
                 payload = b""
+            elif self.path.startswith("/upstream/releases/tag/"):
+                self.send_response(200)
+                payload = b"upstream release page"
+            elif self.path.startswith("/external/releases/tag/"):
+                self.send_response(200)
+                payload = b"unexpected release page"
             else:
                 installer = "/scripts/install." in self.path
                 self.send_response(status if installer else 200)
@@ -98,8 +126,8 @@ def installer_entry(
     shell_name: object = getattr(request, "param", None)
     assert isinstance(shell_name, str)
     windows = shell_name != "sh"
-    if windows != (os.name == "nt"):
-        pytest.skip("installer_entry is tested on its native platform")
+    if windows and os.name != "nt":
+        pytest.skip("PowerShell installer_entry requires Windows")
     shell_path = shutil.which(shell_name)
     if shell_path is None:
         pytest.skip(f"{shell_name} is unavailable")
@@ -133,7 +161,9 @@ def installer_entry(
             else (ROOT / f"scripts/install.{suffix}").read_text(encoding="utf-8")
         )
         script.write_text(
-            source.replace(RAW, url + "/raw").replace(REPOSITORY, url + "/repo"),
+            source.replace(RAW, url + "/raw")
+            .replace(REPOSITORY, url + "/repo")
+            .replace(UPSTREAM_RELEASES, url + "/upstream/releases"),
             encoding="utf-8",
         )
         if inspect_environment or invocation is not None:
@@ -301,6 +331,64 @@ def test_installer_without_release_falls_back_to_main_source(
         in result.stdout
     )
     assert requests == ["/repo/releases/latest", "/raw/main/pyproject.toml"]
+
+
+def test_fork_latest_redirecting_to_upstream_falls_back_to_main(
+    installer_entry: InstallerEntry,
+):
+    windows, suffix, run = installer_entry
+    source = (ROOT / f"scripts/install.{suffix}").read_text(encoding="utf-8")
+    if windows:
+        source = source.replace(
+            "\nInitialize-InstallLog\n",
+            '\nWrite-Output "source:$FccInstallVersion|$PythonRequest|$MinUvVersion"\nreturn\nInitialize-InstallLog\n',
+        )
+        expected = "source:|cpython-3.15.2-windows-x86_64-none|0.14.2\n"
+    else:
+        source = source.replace(
+            "\ninitialize_install_log\n",
+            '\nprintf "source:%s|%s|%s\\n" "$fcc_install_version" "$PYTHON_VERSION" "$MIN_UV_VERSION"\nexit 0\ninitialize_install_log\n',
+        )
+        expected = "source:|3.15.2|0.14.2\n"
+    metadata = '[project]\nrequires-python = "==3.15.2"\n[tool.uv]\nrequired-version = ">=0.14.2"\n'
+    with release_server(source, target="upstream/v2.0.0", metadata=metadata) as (
+        url,
+        requests,
+    ):
+        result = run(url, body=source)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert expected in result.stdout
+    assert (
+        "The fork has no published FCC release; installing the latest source from "
+        "yigitduman007-dev/free-claude-code/main." in result.stdout
+    )
+    assert requests == [
+        "/repo/releases/latest",
+        "/upstream/releases/tag/v2.0.0",
+        "/raw/main/pyproject.toml",
+    ]
+
+
+def test_fork_latest_redirecting_elsewhere_is_rejected(
+    installer_entry: InstallerEntry,
+):
+    _, _, run = installer_entry
+    with release_server("exit 0", target="external/v2.0.0") as (url, requests):
+        result = run(url)
+    assert result.returncode != 0
+    assert "unexpected FCC release URL" in result.stdout + result.stderr
+    assert requests == ["/repo/releases/latest", "/external/releases/tag/v2.0.0"]
+
+
+def test_fork_release_lookup_http_error_is_not_silently_ignored(
+    installer_entry: InstallerEntry,
+):
+    _, _, run = installer_entry
+    with release_server("exit 0", latest_status=503) as (url, requests):
+        result = run(url)
+    assert result.returncode != 0
+    assert "503" in result.stdout + result.stderr
+    assert requests == ["/repo/releases/latest"]
 
 
 @pytest.mark.parametrize("failure", [False, True])
