@@ -4910,9 +4910,8 @@ def test_installers_use_native_clients_and_single_python_selection() -> None:
     assert "https://x.ai/cli/install.ps1" in powershell
     assert "https://dev.meta.ai/install.sh" in shell
     assert (
-        "https://raw.githubusercontent.com/yigitduman007-dev/free-claude-code/"
-        "main/scripts/install-muse.ps1"
-    ) in powershell
+        '$MuseInstallUrl = "$FccRawBaseUrl/main/scripts/install-muse.ps1"' in powershell
+    )
 
 
 def test_install_ps1_uses_x64_python_for_windows_arm_compatibility() -> None:
