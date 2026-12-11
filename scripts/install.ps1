@@ -2110,17 +2110,27 @@ function Invoke-SelectedReleaseInstaller {
             $selectedUrl = if ($response.BaseResponse.PSObject.Properties['ResponseUri']) {
                 $response.BaseResponse.ResponseUri.AbsoluteUri
             } else { $response.BaseResponse.RequestMessage.RequestUri.AbsoluteUri }
+            if ($selectedUrl.TrimEnd('/') -ceq $releaseBase.TrimEnd('/')) {
+                Write-Host "No published FCC release was found; installing the latest source from $FccRepository/main."
+                return
+            }
             $prefix = "$releaseBase/tag/v"
             if (-not $selectedUrl.StartsWith($prefix, [StringComparison]::Ordinal)) {
                 $upstreamPrefix = "$FccUpstreamReleaseBaseUrl/tag/v"
                 if ($selectedUrl.StartsWith($upstreamPrefix, [StringComparison]::Ordinal)) {
                     Write-Host "The fork has no published FCC release; installing the latest source from $FccRepository/main."
-                    return
                 }
-                throw "GitHub returned an unexpected FCC release URL."
+                else {
+                    Write-Host "GitHub returned no usable FCC release URL; installing the latest source from $FccRepository/main."
+                }
+                return
             }
             $FccInstallVersion = $selectedUrl.Substring($prefix.Length)
-            if ($FccInstallVersion -cnotmatch $FccReleasePattern) { throw "GitHub did not return a canonical FCC release version." }
+            if ($FccInstallVersion -cnotmatch $FccReleasePattern) {
+                Write-Host "GitHub returned no usable FCC release URL; installing the latest source from $FccRepository/main."
+                $FccInstallVersion = ""
+                return
+            }
         }
         $text = Invoke-RestMethod -Uri "$FccRawBaseUrl/v$FccInstallVersion/scripts/install.ps1" -TimeoutSec 10 -MaximumRedirection 5
         if ($text -isnot [string] -or [string]::IsNullOrWhiteSpace($text)) { throw "The installer for FCC $FccInstallVersion was empty or invalid." }

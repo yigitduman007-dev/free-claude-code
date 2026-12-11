@@ -1810,12 +1810,26 @@ dispatch_release() {
         [ "$latest_status" = 200 ] || fail "GitHub returned HTTP $latest_status while resolving the latest FCC release."
         release_base=$FCC_RELEASE_BASE_URL
         case "$selected_url" in
-            "$release_base/tag/v"[0-9]*) fcc_install_version=${selected_url#"$release_base/tag/v"} ;;
+            "$release_base"|"$release_base/")
+                printf 'No published FCC release was found; installing the latest source from %s/main.\n' "$FCC_REPOSITORY"
+                return 1
+                ;;
+            "$release_base/tag/v"[0-9]*)
+                fcc_install_version=${selected_url#"$release_base/tag/v"}
+                if ! printf '%s\n' "$fcc_install_version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
+                    fcc_install_version=
+                    printf 'GitHub returned no usable FCC release URL; installing the latest source from %s/main.\n' "$FCC_REPOSITORY"
+                    return 1
+                fi
+                ;;
             "$FCC_UPSTREAM_RELEASE_BASE_URL/tag/v"[0-9]*)
                 printf 'The fork has no published FCC release; installing the latest source from %s/main.\n' "$FCC_REPOSITORY"
                 return 1
                 ;;
-            *) fail "GitHub returned an unexpected FCC release URL." ;;
+            *)
+                printf 'GitHub returned no usable FCC release URL; installing the latest source from %s/main.\n' "$FCC_REPOSITORY"
+                return 1
+                ;;
         esac
         validate_args
     fi

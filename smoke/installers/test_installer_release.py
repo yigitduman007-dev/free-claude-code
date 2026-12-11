@@ -52,6 +52,8 @@ def release_server(
                     location = (
                         f"/external/releases/tag/{selected.removeprefix('external/')}"
                     )
+                elif selected in {"releases", "releases/"}:
+                    location = "/repo/releases" + ("/" if selected.endswith("/") else "")
                 else:
                     location = f"/repo/releases/tag/{selected}"
                 self.send_header(
@@ -243,14 +245,28 @@ def test_installer_entry_freezes_release_and_preserves_invocation(
         "../../other",
     ],
 )
-def test_installer_entry_rejects_invalid_selected_release(
+def test_installer_entry_falls_back_for_invalid_selected_release(
     installer_entry: InstallerEntry, target: str
 ):
-    _, _, run = installer_entry
-    with release_server("exit 0", target=target) as (url, requests):
-        result = run(url)
-    assert result.returncode != 0
-    assert not any("/scripts/" in request for request in requests)
+    windows, suffix, run = installer_entry
+    source = (ROOT / f"scripts/install.{suffix}").read_text(encoding="utf-8")
+    if windows:
+        source = source.replace(
+            "\nInitialize-InstallLog\n",
+            '\nWrite-Output "source:$FccInstallVersion|$PythonRequest|$MinUvVersion"\nreturn\nInitialize-InstallLog\n',
+        )
+    else:
+        source = source.replace(
+            "\ninitialize_install_log\n",
+            '\nprintf "source:%s|%s|%s\\n" "$fcc_install_version" "$PYTHON_VERSION" "$MIN_UV_VERSION"\nexit 0\ninitialize_install_log\n',
+        )
+    metadata = '[project]\nrequires-python = "==3.15.2"\n[tool.uv]\nrequired-version = ">=0.14.2"\n'
+    with release_server(source, target=target, metadata=metadata) as (url, requests):
+        result = run(url, body=source)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "no usable FCC release URL" in result.stdout
+    assert "yigitduman007-dev/free-claude-code/main" in result.stdout
+    assert requests == ["/repo/releases/latest", "/raw/main/pyproject.toml"]
 
 
 @pytest.mark.parametrize("body,status", [("", 200), ("exit 0", 503), ("if (", 200)])
@@ -333,6 +349,41 @@ def test_installer_without_release_falls_back_to_main_source(
     assert requests == ["/repo/releases/latest", "/raw/main/pyproject.toml"]
 
 
+@pytest.mark.parametrize("target", ["releases", "releases/"])
+def test_installer_release_page_redirect_falls_back_to_main_source(
+    installer_entry: InstallerEntry, target: str
+):
+    windows, suffix, run = installer_entry
+    source = (ROOT / f"scripts/install.{suffix}").read_text(encoding="utf-8")
+    if windows:
+        source = source.replace(
+            "\nInitialize-InstallLog\n",
+            '\nWrite-Output "source:$FccInstallVersion|$PythonRequest|$MinUvVersion"\nreturn\nInitialize-InstallLog\n',
+        )
+        expected = "source:|cpython-3.15.2-windows-x86_64-none|0.14.2\n"
+    else:
+        source = source.replace(
+            "\ninitialize_install_log\n",
+            '\nprintf "source:%s|%s|%s\\n" "$fcc_install_version" "$PYTHON_VERSION" "$MIN_UV_VERSION"\nexit 0\ninitialize_install_log\n',
+        )
+        expected = "source:|3.15.2|0.14.2\n"
+    metadata = '[project]\nrequires-python = "==3.15.2"\n[tool.uv]\nrequired-version = ">=0.14.2"\n'
+    with release_server(source, target=target, metadata=metadata) as (url, requests):
+        result = run(url, body=source)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert expected in result.stdout
+    assert (
+        "No published FCC release was found; installing the latest source"
+        in result.stdout
+    )
+    release_page = "/repo/releases/" if target.endswith("/") else "/repo/releases"
+    assert requests == [
+        "/repo/releases/latest",
+        release_page,
+        "/raw/main/pyproject.toml",
+    ]
+
+
 def test_fork_latest_redirecting_to_upstream_falls_back_to_main(
     installer_entry: InstallerEntry,
 ):
@@ -369,15 +420,35 @@ def test_fork_latest_redirecting_to_upstream_falls_back_to_main(
     ]
 
 
-def test_fork_latest_redirecting_elsewhere_is_rejected(
+def test_fork_latest_redirecting_elsewhere_falls_back_to_main(
     installer_entry: InstallerEntry,
 ):
-    _, _, run = installer_entry
-    with release_server("exit 0", target="external/v2.0.0") as (url, requests):
-        result = run(url)
-    assert result.returncode != 0
-    assert "unexpected FCC release URL" in result.stdout + result.stderr
-    assert requests == ["/repo/releases/latest", "/external/releases/tag/v2.0.0"]
+    windows, suffix, run = installer_entry
+    source = (ROOT / f"scripts/install.{suffix}").read_text(encoding="utf-8")
+    if windows:
+        source = source.replace(
+            "\nInitialize-InstallLog\n",
+            '\nWrite-Output "source:$FccInstallVersion|$PythonRequest|$MinUvVersion"\nreturn\nInitialize-InstallLog\n',
+        )
+    else:
+        source = source.replace(
+            "\ninitialize_install_log\n",
+            '\nprintf "source:%s|%s|%s\\n" "$fcc_install_version" "$PYTHON_VERSION" "$MIN_UV_VERSION"\nexit 0\ninitialize_install_log\n',
+        )
+    metadata = '[project]\nrequires-python = "==3.15.2"\n[tool.uv]\nrequired-version = ">=0.14.2"\n'
+    with release_server(source, target="external/v2.0.0", metadata=metadata) as (
+        url,
+        requests,
+    ):
+        result = run(url, body=source)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "no usable FCC release URL" in result.stdout
+    assert "yigitduman007-dev/free-claude-code/main" in result.stdout
+    assert requests == [
+        "/repo/releases/latest",
+        "/external/releases/tag/v2.0.0",
+        "/raw/main/pyproject.toml",
+    ]
 
 
 def test_fork_release_lookup_http_error_is_not_silently_ignored(
